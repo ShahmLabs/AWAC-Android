@@ -1,0 +1,36 @@
+<resources>
+    <string name="app_name">AWAC</string>
+    <string name="screen_title">Model monitor</string>
+    <string name="connection">Connection</string>
+    <string name="refresh">Refresh</string>
+    <string name="resident">Resident models</string>
+    <string name="catalog">Model catalog</string>
+    <string name="disconnected">Connect to AWAC</string>
+    <string name="connect_hint">Enter your gateway address and access token to see model status.</string>
+    <string name="server_address">Gateway URL</string>
+    <string name="server_token">Bearer token (if required)</string>
+    <string name="server_help">Use the AWAC HTTPS address reachable from your phone.</string>
+    <string name="save_and_connect">Save and connect</string>
+    <string name="invalid_address">Enter an HTTPS origin, for example https://awac.example.com.</string>
+    <string name="invalid_token">Enter a token without spaces.</string>
+    <string name="save_failed">Couldn’t save the connection on this device.</string>
+    <string name="stored_token_failed">Couldn’t open the saved token. Enter it again in Connection.</string>
+    <string name="checking">Checking gateway…</string>
+    <string name="connected">Gateway connected</string>
+    <string name="partial">Some model data is unavailable</string>
+    <string name="unreachable">Model data unavailable</string>
+    <string name="checked_at">Checked at %1$s</string>
+    <string name="no_resident">No models are currently loaded.</string>
+    <string name="no_catalog">The gateway returned no catalog models.</string>
+    <string name="endpoint_auth">Access denied. Check the gateway token.</string>
+    <string name="endpoint_busy">The gateway is busy or in maintenance. Try again shortly.</string>
+    <string name="endpoint_timed_out">The request timed out.</string>
+    <string name="endpoint_tls">Couldn’t verify the gateway’s TLS certificate.</string>
+    <string name="endpoint_network">Can’t reach the gateway. Check the address and network.</string>
+    <string name="endpoint_response">The gateway returned an unexpected response.</string>
+    <string name="endpoint_http">Gateway returned HTTP %1$d.</string>
+    <string name="model_context">%1$s token context</string>
+    <string name="model_vram">%1$s VRAM</string>
+    <string name="resident_count">Resident models (%1$d)</string>
+    <string name="catalog_count">Model catalog (%1$d)</string>
+</resources>
