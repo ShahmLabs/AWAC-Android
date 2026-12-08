@@ -1,402 +1,303 @@
 package local.awac.monitor;
 
+import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.res.ColorStateList;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
-import android.text.Editable;
 import android.text.InputType;
-import android.text.TextWatcher;
-import android.text.format.DateFormat;
-import android.text.format.Formatter;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
-import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import java.net.URI;
+import org.json.JSONException;
+
+import java.io.IOException;
 import java.security.GeneralSecurityException;
-import java.text.NumberFormat;
-import java.util.ArrayList;
-import java.util.Date;
-import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private final ExecutorService requests = Executors.newFixedThreadPool(2);
+    private static final int NOTIFICATION_PERMISSION = 10;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private ConnectionSettings settings;
-    private Button refresh;
-    private TextView gatewayAddress;
-    private TextView connectionState;
-    private TextView lastChecked;
-    private TextView residentHeading;
-    private TextView catalogHeading;
-    private LinearLayout sections;
-    private LinearLayout residentRows;
-    private LinearLayout catalogRows;
-    private int refreshId;
-    private int pending;
-    private int failures;
+    private LinearLayout root;
+    private Button menu;
+    private WebView web;
+    private String accessKey = "";
+    private boolean saved;
+    private boolean connected;
+    private boolean connecting;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         settings = new ConnectionSettings(this);
-        buildScreen();
-        refresh();
-    }
-
-    @Override
-    protected void onDestroy() {
-        refreshId++;
-        requests.shutdownNow();
-        super.onDestroy();
-    }
-
-    private void buildScreen() {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        if (android.os.Build.VERSION.SDK_INT >= 35) {
-            scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+        root = column();
+        if (Build.VERSION.SDK_INT >= 35) {
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
                 android.graphics.Insets edges = insets.getInsets(
                         WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 view.setPadding(edges.left, edges.top, edges.right, edges.bottom);
                 return insets;
             });
         }
-        FrameLayout page = new FrameLayout(this);
-        scroll.addView(page);
-        LinearLayout content = column();
-        content.setPadding(dp(20), dp(12), dp(20), dp(24));
-        int width = getResources().getConfiguration().screenWidthDp > 680
-                ? dp(680) : FrameLayout.LayoutParams.MATCH_PARENT;
-        page.addView(content, new FrameLayout.LayoutParams(
-                width, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        setContentView(root);
+        try {
+            accessKey = settings.token();
+            saved = !accessKey.isEmpty();
+        } catch (GeneralSecurityException | IllegalArgumentException e) {
+            signIn(R.string.saved_key_failed);
+            return;
+        }
+        if (saved) connect();
+        else signIn(0);
+    }
 
+    @Override
+    protected void onRestart() {
+        super.onRestart();
+        if (saved && !connecting) connect();
+    }
+
+    @Override
+    protected void onDestroy() {
+        worker.shutdownNow();
+        if (web != null) {
+            root.removeView(web);
+            web.destroy();
+        }
+        super.onDestroy();
+    }
+
+    private void connect() {
+        connecting = true;
+        connected = false;
+        LinearLayout screen = nativeScreen(R.string.loading_title, R.string.loading_message);
+        screen.addView(new ProgressBar(this), new LinearLayout.LayoutParams(dp(32), dp(32)));
+        worker.execute(() -> {
+            try {
+                AwacHost.Dashboard dashboard = AwacHost.connect(this, accessKey);
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    try {
+                        if (!saved) settings.save(accessKey);
+                        saved = true;
+                        CookieManager.getInstance().setCookie(AwacHost.ORIGIN + "/", dashboard.cookie,
+                                accepted -> {
+                                    if (isDestroyed()) return;
+                                    connecting = false;
+                                    if (Boolean.TRUE.equals(accepted)) showDashboard(dashboard.html, true);
+                                    else failure(R.string.connection_error);
+                                });
+                    } catch (GeneralSecurityException e) {
+                        connecting = false;
+                        signIn(R.string.saved_key_failed);
+                    }
+                });
+            } catch (AwacHost.Rejected e) {
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    connecting = false;
+                    if (e.status == 401) signIn(R.string.invalid_key);
+                    else failure(e.status == 403 ? R.string.account_error : R.string.connection_error);
+                });
+            } catch (IOException | JSONException e) {
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    connecting = false;
+                    failure(R.string.connection_error);
+                });
+            }
+        });
+    }
+
+    private void signIn(int message) {
+        connected = false;
+        LinearLayout screen = nativeScreen(R.string.login_title, R.string.login_message);
+        if (message != 0) screen.addView(text(message, 14, R.color.error));
+        EditText key = new EditText(this);
+        key.setHint(R.string.access_key);
+        key.setTextColor(getColor(R.color.primary_text));
+        key.setSingleLine(true);
+        key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        key.setSaveEnabled(false);
+        key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        screen.addView(key, new LinearLayout.LayoutParams(-1, -2));
+        Button login = button(R.string.sign_in);
+        login.setOnClickListener(view -> {
+            String supplied = key.getText().toString().trim();
+            if (!supplied.matches("[A-Za-z0-9_+/=-]{32,80}")) {
+                key.setError(getString(R.string.invalid_key));
+                return;
+            }
+            accessKey = supplied;
+            saved = false;
+            connect();
+        });
+        screen.addView(login);
+    }
+
+    private void failure(int message) {
+        connected = false;
+        LinearLayout screen = nativeScreen(R.string.failure_title, message);
+        Button retry = button(R.string.retry);
+        retry.setOnClickListener(view -> connect());
+        screen.addView(retry);
+        if (saved && AwacHost.cachedHtml(this) != null) {
+            Button cache = button(R.string.open_cached);
+            cache.setOnClickListener(view -> {
+                String html = AwacHost.cachedHtml(this);
+                if (html != null) showDashboard(html, false);
+            });
+            screen.addView(cache);
+        }
+        Button signIn = button(R.string.change_key);
+        signIn.setOnClickListener(view -> signIn(0));
+        screen.addView(signIn);
+    }
+
+    private void showDashboard(String html, boolean online) {
+        connected = online;
+        reset();
         LinearLayout toolbar = new LinearLayout(this);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        TextView brand = label(19, R.color.accent, true);
-        brand.setText(R.string.app_name);
-        brand.setLetterSpacing(0.12f);
-        toolbar.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
-        Button connection = button(R.string.connection, false);
-        connection.setOnClickListener(view -> editConnection());
-        toolbar.addView(connection);
-        content.addView(toolbar);
-        addDivider(content, 12);
-
-        TextView title = heading(R.string.screen_title, 32);
-        add(content, title, 24);
-
-        gatewayAddress = label(14, R.color.secondary_text, false);
-        gatewayAddress.setTextIsSelectable(true);
-        add(content, gatewayAddress, 4);
-
-        LinearLayout status = panel();
-        status.setPadding(dp(16), dp(10), dp(12), dp(10));
-        status.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout statusText = column();
-        connectionState = label(15, R.color.primary_text, true);
-        connectionState.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        statusText.addView(connectionState);
-        lastChecked = label(13, R.color.secondary_text, false);
-        add(statusText, lastChecked, 4);
-        status.addView(statusText, new LinearLayout.LayoutParams(0, -2, 1));
-        refresh = button(R.string.refresh, true);
-        refresh.setOnClickListener(view -> refresh());
-        status.addView(refresh);
-        add(content, status, 16);
-
-        sections = column();
-        residentHeading = heading(R.string.resident, 18);
-        add(sections, residentHeading, 24);
-        residentRows = panel();
-        residentRows.setOrientation(LinearLayout.VERTICAL);
-        add(sections, residentRows, 8);
-        catalogHeading = heading(R.string.catalog, 18);
-        add(sections, catalogHeading, 24);
-        catalogRows = panel();
-        catalogRows.setOrientation(LinearLayout.VERTICAL);
-        add(sections, catalogRows, 8);
-        content.addView(sections);
-        setContentView(scroll);
+        toolbar.setPadding(dp(16), 0, dp(12), 0);
+        TextView label = text(online ? R.string.app_name : R.string.cached_dashboard, 16, R.color.accent);
+        toolbar.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        menu = button(R.string.menu);
+        menu.setOnClickListener(this::menu);
+        toolbar.addView(menu);
+        root.addView(toolbar);
+        web = new WebView(this);
+        web.setBackgroundColor(getColor(R.color.background));
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setAllowFileAccess(false);
+        web.getSettings().setAllowContentAccess(false);
+        web.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_NO_CACHE);
+        web.setWebChromeClient(new WebChromeClient());
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                return !("https".equals(uri.getScheme()) && "pc.example.invalid".equals(uri.getHost())
+                        && uri.getPort() == 9443);
+            }
+        });
+        root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+        web.loadDataWithBaseURL(AwacHost.ORIGIN + "/", html, "text/html", "UTF-8", null);
     }
 
-    private void refresh() {
-        int id = ++refreshId;
-        String address = settings.address();
-        gatewayAddress.setText(address);
-        gatewayAddress.setVisibility(address.isEmpty() ? View.GONE : View.VISIBLE);
-        refresh.setVisibility(address.isEmpty() ? View.GONE : View.VISIBLE);
-        sections.setVisibility(View.GONE);
-        lastChecked.setVisibility(View.VISIBLE);
-        if (address.isEmpty()) {
-            setConnectionState(R.string.disconnected, R.color.primary_text);
-            lastChecked.setText(R.string.connect_hint);
-            return;
-        }
-        final String token;
-        try {
-            token = settings.token();
-        } catch (GeneralSecurityException | IllegalArgumentException e) {
-            setConnectionState(R.string.unreachable, R.color.error);
-            lastChecked.setText(R.string.stored_token_failed);
-            refresh.setEnabled(true);
-            return;
-        }
-        setConnectionState(R.string.checking, R.color.primary_text);
-        lastChecked.setVisibility(View.GONE);
-        refresh.setEnabled(false);
-        pending = 2;
-        failures = 0;
-        URI origin = Gateway.origin(address);
-        requests.execute(() -> {
-            Gateway.Result result = Gateway.resident(origin, token);
-            runOnUiThread(() -> showResult(id, result, true));
+    private void menu(View anchor) {
+        PopupMenu popup = new PopupMenu(this, anchor);
+        popup.getMenu().add(0, 1, 0, R.string.reconnect);
+        if (connected) popup.getMenu().add(0, 2, 1, R.string.start_alerts);
+        popup.getMenu().add(0, 3, 2, R.string.stop_alerts);
+        popup.getMenu().add(0, 4, 3, R.string.sign_out);
+        popup.setOnMenuItemClickListener(item -> {
+            switch (item.getItemId()) {
+                case 1: connect(); break;
+                case 2: enableAlerts(); break;
+                case 3: stopService(new Intent(this, AwacNotifications.class)); break;
+                case 4: signOut(); break;
+                default: return false;
+            }
+            return true;
         });
-        requests.execute(() -> {
-            Gateway.Result result = Gateway.catalog(origin, token);
-            runOnUiThread(() -> showResult(id, result, false));
-        });
+        popup.show();
     }
 
-    private void showResult(int id, Gateway.Result result, boolean resident) {
-        if (id != refreshId) {
-            return;
-        }
-        LinearLayout rows = resident ? residentRows : catalogRows;
-        TextView heading = resident ? residentHeading : catalogHeading;
-        rows.removeAllViews();
-        if (result.error != 0) {
-            failures++;
-            heading.setText(resident ? R.string.resident : R.string.catalog);
-            String message = result.status == 0 ? getString(result.error)
-                    : getString(result.error, result.status);
-            showMessage(rows, message, R.color.error);
+    private void enableAlerts() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_PERMISSION);
         } else {
-            heading.setText(getString(resident ? R.string.resident_count : R.string.catalog_count,
-                    result.models.size()));
-            for (Gateway.Model model : result.models) {
-                showModel(rows, model, resident);
-            }
-            if (result.models.isEmpty()) {
-                showMessage(rows, getString(resident ? R.string.no_resident : R.string.no_catalog),
-                        R.color.secondary_text);
-            }
-        }
-        if (--pending == 0) {
-            sections.setVisibility(View.VISIBLE);
-            refresh.setEnabled(true);
-            if (failures == 0) {
-                setConnectionState(R.string.connected, R.color.accent);
-            } else {
-                setConnectionState(failures == 1 ? R.string.partial : R.string.unreachable,
-                        R.color.error);
-            }
-            lastChecked.setText(getString(R.string.checked_at,
-                    DateFormat.getTimeFormat(this).format(new Date())));
-            lastChecked.setVisibility(View.VISIBLE);
+            startForegroundService(new Intent(this, AwacNotifications.class));
         }
     }
 
-    private void showModel(LinearLayout rows, Gateway.Model model, boolean resident) {
-        if (rows.getChildCount() > 0) {
-            addDivider(rows, 0);
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == NOTIFICATION_PERMISSION && results.length > 0
+                && results[0] == PackageManager.PERMISSION_GRANTED && connected) {
+            startForegroundService(new Intent(this, AwacNotifications.class));
         }
-        LinearLayout row = column();
-        row.setPadding(dp(16), dp(13), dp(16), dp(13));
-        TextView name = label(15, R.color.primary_text, true);
-        name.setText(model.name);
-        name.setTextIsSelectable(true);
-        row.addView(name);
-
-        if (resident) {
-            List<String> details = new ArrayList<>(3);
-            if (!model.device.isEmpty() && !"null".equals(model.device)) {
-                details.add(model.device);
-            }
-            if (model.contextLength > 0) {
-                details.add(getString(R.string.model_context,
-                        NumberFormat.getIntegerInstance().format(model.contextLength)));
-            }
-            if (model.vramBytes >= 0) {
-                details.add(getString(R.string.model_vram,
-                        Formatter.formatFileSize(this, model.vramBytes)));
-            }
-            if (!details.isEmpty()) {
-                TextView metadata = label(13, R.color.secondary_text, false);
-                metadata.setText(String.join("  ·  ", details));
-                add(row, metadata, 4);
-            }
-        }
-        rows.addView(row);
     }
 
-    private void editConnection() {
-        LinearLayout form = column();
-        form.setPadding(dp(24), dp(12), dp(24), 0);
-        TextView help = label(14, R.color.secondary_text, false);
-        help.setText(R.string.server_help);
-        form.addView(help);
-        TextView addressLabel = label(14, R.color.primary_text, true);
-        addressLabel.setText(R.string.server_address);
-        add(form, addressLabel, 18);
-        EditText address = new EditText(this);
-        address.setId(View.generateViewId());
-        addressLabel.setLabelFor(address.getId());
-        address.setSingleLine(true);
-        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        address.setText(settings.address());
-        form.addView(address, new LinearLayout.LayoutParams(-1, -2));
-
-        TextView tokenLabel = label(14, R.color.primary_text, true);
-        tokenLabel.setText(R.string.server_token);
-        add(form, tokenLabel, 12);
-        EditText token = new EditText(this);
-        token.setId(View.generateViewId());
-        tokenLabel.setLabelFor(token.getId());
-        token.setSingleLine(true);
-        token.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        token.setSaveEnabled(false);
-        token.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+    private void signOut() {
+        stopService(new Intent(this, AwacNotifications.class));
         try {
-            token.setText(settings.token());
-        } catch (GeneralSecurityException | IllegalArgumentException e) {
-            token.setError(getString(R.string.stored_token_failed));
-        }
-        form.addView(token, new LinearLayout.LayoutParams(-1, -2));
-
-        // Treat an edited address as a new connection and require a fresh token entry.
-        address.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
-
-            @Override
-            public void onTextChanged(CharSequence text, int start, int before, int count) {}
-
-            @Override
-            public void afterTextChanged(Editable text) {
-                token.setText("");
-            }
-        });
-        ScrollView formScroll = new ScrollView(this);
-        formScroll.addView(form);
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(R.string.connection)
-                .setView(formScroll)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.save_and_connect, null)
-                .create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                .setOnClickListener(view -> saveConnection(dialog, address, token)));
-        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        dialog.show();
-    }
-
-    private void saveConnection(AlertDialog dialog, EditText address, EditText token) {
-        final String origin;
-        try {
-            origin = Gateway.origin(address.getText().toString()).toString();
-        } catch (IllegalArgumentException e) {
-            address.setError(getString(R.string.invalid_address));
-            address.requestFocus();
-            return;
-        }
-        String secret = token.getText().toString().trim();
-        if (!secret.matches("[!-~]*")) {
-            token.setError(getString(R.string.invalid_token));
-            token.requestFocus();
-            return;
-        }
-        try {
-            settings.save(origin, secret);
+            settings.save("");
         } catch (GeneralSecurityException e) {
-            token.setError(getString(R.string.save_failed));
+            failure(R.string.saved_key_failed);
             return;
         }
-        dialog.dismiss();
-        refresh();
+        CookieManager.getInstance().removeAllCookies(null);
+        AwacHost.clearCache(this);
+        saved = false;
+        accessKey = "";
+        signIn(0);
     }
 
-    private TextView heading(int text, int size) {
-        TextView heading = label(size, R.color.primary_text, true);
-        heading.setText(text);
-        if (android.os.Build.VERSION.SDK_INT >= 28) {
-            heading.setAccessibilityHeading(true);
+    private LinearLayout nativeScreen(int title, int message) {
+        reset();
+        ScrollView scroll = new ScrollView(this);
+        root.addView(scroll);
+        LinearLayout content = column();
+        content.setPadding(dp(24), dp(32), dp(24), dp(24));
+        scroll.addView(content);
+        content.addView(text(R.string.app_name, 18, R.color.accent));
+        TextView headline = text(title, 30, R.color.primary_text);
+        headline.setPadding(0, dp(24), 0, dp(8));
+        content.addView(headline);
+        TextView detail = text(message, 16, R.color.secondary_text);
+        detail.setPadding(0, 0, 0, dp(16));
+        content.addView(detail);
+        return content;
+    }
+
+    private void reset() {
+        root.removeAllViews();
+        if (web != null) {
+            web.destroy();
+            web = null;
         }
-        return heading;
-    }
-
-    private void setConnectionState(int text, int color) {
-        connectionState.setText(text);
-        connectionState.setTextColor(getColor(color));
-    }
-
-    private void showMessage(LinearLayout panel, String message, int color) {
-        TextView text = label(14, color, false);
-        text.setPadding(dp(16), dp(13), dp(16), dp(13));
-        text.setText(message);
-        panel.addView(text);
     }
 
     private LinearLayout column() {
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        return layout;
+        LinearLayout result = new LinearLayout(this);
+        result.setOrientation(LinearLayout.VERTICAL);
+        return result;
     }
 
-    private LinearLayout panel() {
-        LinearLayout panel = new LinearLayout(this);
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(getColor(R.color.surface));
-        background.setCornerRadius(dp(8));
-        background.setStroke(dp(1), getColor(R.color.line));
-        panel.setBackground(background);
-        return panel;
+    private TextView text(int label, int size, int color) {
+        TextView view = new TextView(this);
+        view.setText(label);
+        view.setTextSize(size);
+        view.setTextColor(getColor(color));
+        return view;
     }
 
-    private TextView label(int size, int color, boolean medium) {
-        TextView label = new TextView(this);
-        label.setTextSize(size);
-        label.setTextColor(getColor(color));
-        label.setTypeface(Typeface.create(medium ? "sans-serif-medium" : "sans-serif",
-                Typeface.NORMAL));
-        return label;
-    }
-
-    private Button button(int text, boolean primary) {
+    private Button button(int label) {
         Button button = new Button(this);
-        button.setText(text);
+        button.setText(label);
         button.setAllCaps(false);
-        button.setTextColor(getColor(primary ? R.color.accent_ink : R.color.primary_text));
-        button.setBackgroundTintList(new ColorStateList(
-                new int[][]{new int[]{-android.R.attr.state_enabled}, new int[]{}},
-                new int[]{getColor(R.color.secondary_text),
-                        getColor(primary ? R.color.accent : R.color.line)}));
         return button;
-    }
-
-    private void addDivider(LinearLayout parent, int top) {
-        View line = new View(this);
-        line.setBackgroundColor(getColor(R.color.line));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(1));
-        params.topMargin = dp(top);
-        parent.addView(line, params);
-    }
-
-    private void add(LinearLayout parent, View child, int top) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.topMargin = dp(top);
-        parent.addView(child, params);
     }
 
     private int dp(int value) {

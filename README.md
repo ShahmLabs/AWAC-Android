@@ -1,14 +1,26 @@
 # AWAC for Android
 
-AWAC for Android displays the model catalog and the models currently resident on an AWAC gateway. A resident model shows its device, context length and VRAM use when the gateway supplies those fields.
+The Android app connects to the AWAC web dashboard hosted on the PC. The dashboard uses the same installed Windows bridge as the AWAC desktop app for telemetry, operating modes, AI availability, training leases, and 27B residency.
 
-Open **Connection** and enter the gateway’s HTTPS origin and bearer token, if required. The phone must be able to resolve and reach the origin. If your gateway uses a private CA, install that CA through Android’s credential settings first. Use **Refresh** to check the model state again. The app stores the token on the device encrypted with Android Keystore.
+## Connect a phone
 
-The app reads AWAC’s existing `GET /api/ps` and `GET /v1/models` routes.
+1. Connect the phone to Tailscale with the same account as the PC.
+2. Install the debug APK and open AWAC.
+3. Enter the access key from `%LOCALAPPDATA%\AWAC\Mobile\access-key.txt` on the PC. Android stores the key encrypted with Keystore.
 
-## Build
+The app connects to `https://pc.example.invalid:9443`. In **Options**, enable **Start background alerts** to receive changes to the controller mode, AI availability, and 27B residency while the app is in the background. The persistent Android notification keeps the connection visible and includes a stop action. Alerts depend on Tailscale and an active background connection.
 
-Use JDK 17 or later with Android SDK Platform 35 and Build Tools 35.0.0. Point `ANDROID_HOME` at the SDK or open the project in Android Studio.
+## Update the dashboard
+
+Edit `host/dashboard.html` on the PC. The server reads the current file on each request. On connect or reconnect, the APK checks the file's SHA-256 hash and reuses its verified local copy when the hash matches. A changed copy replaces the old one only after verification. The native failure screen can reopen the cached dashboard when the PC is unreachable. Live controls still require the PC.
+
+## PC host
+
+The scheduled task **AWAC-Mobile-Web** runs `host/awac_web.py` with the installed AWAC Python environment when the Windows user signs in. The host listens on loopback port 28895 and expects Tailscale Serve on 9443. It creates an access key on first run and uses the installed AWAC desktop bridge.
+
+## Build the APK
+
+Use JDK 17 or later and Android SDK Platform 35 with Build Tools 35.0.0.
 
 ```powershell
 .\gradlew.bat :app:assembleDebug :app:lintDebug
