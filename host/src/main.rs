@@ -32,6 +32,11 @@ const ACTIONS: &[&str] = &[
     "residency-load-64k",
     "residency-load-128k",
     "residency-unload",
+    "residency-load-rp",
+    "residency-load-rp-mtp1",
+    "residency-load-rp-mtp2",
+    "residency-load-rp-mtp3",
+    "residency-load-rp-mtp4",
 ];
 
 fn hidden_json(program: &str, args: &[&str], timeout: Duration) -> Result<Value, Failure> {
@@ -169,7 +174,15 @@ impl Host {
             let model = status["residency"]["state"]
                 .as_str()
                 .unwrap_or("unavailable");
-            let summary = format!("Controller {state} · AI {ai} · 27B {model}");
+            let residency = &status["residency"];
+            let label = if matches!(residency["profile"].as_str(), Some("rp" | "rp-intel"))
+                || residency["target"] == "rp"
+            {
+                "12B"
+            } else {
+                "27B"
+            };
+            let summary = format!("Controller {state} · AI {ai} · {label} {model}");
             let id = digest(summary.as_bytes());
             if previous != id || start.elapsed() >= Duration::from_secs(22) {
                 return json!({"id": id, "summary": summary});

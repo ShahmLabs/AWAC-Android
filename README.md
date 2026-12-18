@@ -1,6 +1,6 @@
 # AWAC for Android
 
-The Android app connects to the AWAC web dashboard hosted on the PC. The dashboard uses the same installed Windows bridge as the AWAC desktop app for telemetry, operating modes, AI availability, training leases, and 27B residency.
+The Android app connects to the AWAC web dashboard hosted on the PC. The dashboard uses the same installed Windows bridge as the AWAC desktop app for telemetry, operating modes, AI availability, training leases, and coding 27B and roleplay Gemma 4 12B residency.
 
 ## Connect a phone
 
@@ -8,7 +8,7 @@ The Android app connects to the AWAC web dashboard hosted on the PC. The dashboa
 2. Install the debug APK and open AWAC.
 3. Enter the access key from `%LOCALAPPDATA%\AWAC\Mobile\access-key.txt` on the PC. Android stores the key encrypted with Keystore.
 
-The app connects to `https://pc.example.invalid:9443`. In **Options**, enable **Start background alerts** to receive changes to the controller mode, AI availability, and 27B residency while the app is in the background. The persistent Android notification keeps the connection visible and includes a stop action. Alerts depend on Tailscale and an active background connection.
+The app connects to `https://pc.example.invalid:9443`. In **Options**, enable **Start background alerts** to receive changes to the controller mode, AI availability, and coding 27B and roleplay Gemma 4 12B residency while the app is in the background. The persistent Android notification keeps the connection visible and includes a stop action. Alerts depend on Tailscale and an active background connection.
 
 ## Update the dashboard
 

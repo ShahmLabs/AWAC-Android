@@ -18,7 +18,7 @@ $desktop = Get-Process AWAC -ErrorAction SilentlyContinue | Select-Object -First
 if (!$desktop) { throw 'Start the installed AWAC desktop app before installing the mobile host.' }
 $bridge = Join-Path (Split-Path $desktop -Parent) 'Client'
 $pins = @{
-    'bridge.py'   = 'D2FFC7C523727964E3ECFA204A76AC6B03B549A61529946EA87FF25B032B7BA5'
+    'bridge.py'   = 'C19B4DD1C04EC95A4AF078E9C2F45B4583055F480F347954022A0772076D55E7'
     'win_pipe.py' = '1A25C832A67CDE85A3BDB695281FB437BEFFA108569C9FEC7978F18DE94630E7'
 }
 foreach ($file in $pins.Keys) {
