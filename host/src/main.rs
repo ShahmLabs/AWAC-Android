@@ -19,7 +19,7 @@ use wait_timeout::ChildExt;
 
 type Failure = Box<dyn Error + Send + Sync>;
 const CREATE_NO_WINDOW: u32 = 0x08000000;
-const PYTHON: &str = r"C:\Program Files\AWAC\.venv\Scripts\pythonw.exe";
+const PYTHON: &str = r"C:\Program Files\HomeLab\AWAC\Runtime\Scripts\pythonw.exe";
 const TAILSCALE: &str = r"C:\Program Files\Tailscale\tailscale.exe";
 const ACTIONS: &[&str] = &[
     "normal",

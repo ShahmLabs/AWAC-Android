@@ -1,3 +1,27 @@
+<#
+.SYNOPSIS
+Upgrade the AWAC mobile web host.
+.DESCRIPTION
+Deploy the release, dashboard and pinned desktop bridge, then check the loopback listener.
+.PARAMETER VerifyRestart
+Stop the new host and verify watchdog recovery. Off by default.
+.EXAMPLE
+.\Install-AwacMobileHost.ps1 -VerifyRestart
+.NOTES
+Name: Install-AwacMobileHost.ps1
+Component: AWAC Mobile
+Maintainer: HomeLab
+Execution: Manual
+Trigger: Administrator deployment
+Dependencies: Windows ScheduledTasks, running AWAC desktop, built Rust host and AWAC Runtime
+Permissions: Elevated AWAC Windows account
+Inputs: Release executable, dashboard, desktop bridge and existing mobile key
+Outputs: Installed mobile host and \HomeLab\Applications\AWAC\StartMobileHost
+Logging: ProgramData\HomeLab\AWAC\Logs\MobileInstall.json
+ExitCodes: Errors throw. Successful deployment returns normally.
+SideEffects: Replaces deployed files and registers an elevated logon and recovery task.
+Recovery: Restore the previous deployment and task XML if the listener fails.
+#>
 [CmdletBinding()]
 param([switch]$VerifyRestart)
 
@@ -8,10 +32,12 @@ if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     throw 'Run this installer in an elevated PowerShell session under the AWAC Windows account.'
 }
 
-$taskName = 'AWAC-Mobile-Web'
-$installDir = Join-Path $env:ProgramFiles 'AWAC\Mobile'
+$taskPath = '\HomeLab\Applications\AWAC\'
+$taskName = 'StartMobileHost'
+$installDir = Join-Path $env:ProgramFiles 'HomeLab\AWAC\Mobile'
 $executable = Join-Path $installDir 'awac-mobile-host.exe'
-$resultPath = Join-Path $installDir 'install-result.json'
+$resultPath = Join-Path $env:ProgramData 'HomeLab\AWAC\Logs\MobileInstall.json'
+New-Item -ItemType Directory -Force -Path (Split-Path $resultPath) | Out-Null
 $build = Join-Path $PSScriptRoot 'target\release\awac-mobile-host.exe'
 $key = Join-Path $env:LOCALAPPDATA 'AWAC\Mobile\access-key.txt'
 $desktop = Get-Process AWAC -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path
@@ -42,8 +68,8 @@ function Wait-AwacHost([int]$Seconds) {
     throw 'The windowless AWAC Rust host did not start.'
 }
 
-$oldTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-$oldXml = if ($oldTask) { Export-ScheduledTask -TaskName $taskName }
+$oldTask = Get-ScheduledTask -TaskPath $taskPath -TaskName $taskName -ErrorAction SilentlyContinue
+$oldXml = if ($oldTask) { Export-ScheduledTask -TaskPath $taskPath -TaskName $taskName }
 $oldRunning = $oldTask.State -eq 'Running'
 New-Item -ItemType Directory -Path $installDir -Force | Out-Null
 if ((Get-Item -LiteralPath $installDir).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
@@ -52,7 +78,7 @@ if ((Get-Item -LiteralPath $installDir).Attributes.HasFlag([IO.FileAttributes]::
 
 try {
     if ($oldRunning) {
-        Stop-ScheduledTask -TaskName $taskName
+        Stop-ScheduledTask -TaskPath $taskPath -TaskName $taskName
         $deadline = [DateTime]::UtcNow.AddSeconds(12)
         do {
             Start-Sleep -Milliseconds 300
@@ -75,8 +101,8 @@ try {
     $watchdog = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
     $taskUser = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Highest
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger @($logon, $watchdog) -Principal $taskUser -Settings $settings -Force | Out-Null
-    Start-ScheduledTask -TaskName $taskName
+    Register-ScheduledTask -TaskPath $taskPath -TaskName $taskName -Description 'AWAC Mobile | Serve dashboard on loopback port 28895 | Elevated interactive user | Sign-in and minute recovery | Requires AWAC Runtime and desktop bridge | Task Scheduler history | Restart on failure' -Action $action -Trigger @($logon, $watchdog) -Principal $taskUser -Settings $settings -Force | Out-Null
+    Start-ScheduledTask -TaskPath $taskPath -TaskName $taskName
     $process = Wait-AwacHost 18
     $originalId = $process.Id
     if ($VerifyRestart) {
@@ -95,9 +121,9 @@ try {
     @{ Installed = $false; Error = $_.Exception.Message } |
         ConvertTo-Json | Set-Content -LiteralPath $resultPath -Encoding UTF8
     if ($oldXml) {
-        Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-        Register-ScheduledTask -TaskName $taskName -Xml $oldXml -Force | Out-Null
-        if ($oldRunning) { Start-ScheduledTask -TaskName $taskName }
+        Stop-ScheduledTask -TaskPath $taskPath -TaskName $taskName -ErrorAction SilentlyContinue
+        Register-ScheduledTask -TaskPath $taskPath -TaskName $taskName -Xml $oldXml -Force | Out-Null
+        if ($oldRunning) { Start-ScheduledTask -TaskPath $taskPath -TaskName $taskName }
     }
     throw
 }

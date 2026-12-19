@@ -12,13 +12,13 @@ The app connects to `https://pc.example.invalid:9443`. In **Options**, enable **
 
 ## Update the dashboard
 
-Edit `host/dashboard.html` on the PC. From an administrator PowerShell session, copy it to `C:\Program Files\AWAC\Mobile\dashboard.html`. The server reads the installed file on each request. On connect or reconnect, the APK checks the file's SHA-256 hash and reuses its verified local copy when the hash matches. A changed copy replaces the old one only after verification. The native failure screen can reopen the cached dashboard when the PC is unreachable. Live controls still require the PC.
+Edit `host/dashboard.html` on the PC. From an administrator PowerShell session, copy it to `C:\Program Files\HomeLab\AWAC\Mobile\dashboard.html`. The server reads the installed file on each request. On connect or reconnect, the APK checks the file's SHA-256 hash and reuses its verified local copy when the hash matches. A changed copy replaces the old one only after verification. The native failure screen can reopen the cached dashboard when the PC is unreachable. Live controls still require the PC.
 
 ## PC host
 
-The **AWAC-Mobile-Web** scheduled task starts the Rust host with highest privileges at Windows sign-in. Task Scheduler retries after a failure and checks every minute for an absent instance. The executable uses the Windows GUI subsystem without opening a window. It invokes the protected AWAC desktop bridge only when needed, without a console.
+The **\HomeLab\Applications\AWAC\StartMobileHost** scheduled task starts the Rust host with highest privileges at Windows sign-in. Task Scheduler retries after a failure and checks every minute for an absent instance. The executable uses the Windows GUI subsystem without opening a window. It invokes the protected AWAC desktop bridge only when needed, without a console.
 
-Build with `cargo build --locked --release --manifest-path host/Cargo.toml`. To upgrade the existing host, run `host/Install-AwacMobileHost.ps1` from an administrator PowerShell session under the AWAC Windows account. The installer preserves the existing access key and installs the executable, dashboard, and reviewed desktop bridge into `C:\Program Files\AWAC\Mobile`. The loopback and Tailscale Serve ports remain 28895 and 9443.
+Build with `cargo build --locked --release --manifest-path host/Cargo.toml`. To upgrade the existing host, run `host/Install-AwacMobileHost.ps1` from an administrator PowerShell session under the AWAC Windows account. The installer preserves the existing access key and installs the executable, dashboard, and reviewed desktop bridge into `C:\Program Files\HomeLab\AWAC\Mobile`. The loopback and Tailscale Serve ports remain 28895 and 9443.
 
 ## Build the APK
 
