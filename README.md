@@ -29,3 +29,8 @@ Use JDK 17 or later and Android SDK Platform 35 with Build Tools 35.0.0.
 ```
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. It runs on Android 8.0 or later.
+
+
+## Public distribution
+
+Replace pc.example.invalid in both the Android client and the host configuration with your HTTPS endpoint before use. The distributed build uses a placeholder endpoint.
