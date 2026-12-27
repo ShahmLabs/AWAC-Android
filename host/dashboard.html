@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="dark">
+<title>AWAC</title>
+<style>
+  :root{color-scheme:dark;--bg:#101719;--line:#304145;--text:#eaf2f2;--sub:#a7babd;--mint:#79e4ce;--panel:#182225}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+  main{max-width:660px;margin:auto;padding:18px 20px 40px}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+  button,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:6px;padding:8px 12px;min-height:44px;background:var(--panel)}
+  button:enabled,select:enabled{cursor:pointer}
+  button:focus-visible,select:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+  button:disabled,select:disabled{opacity:.46}
+  .primary:enabled{background:var(--mint);color:#0b2522;border-color:var(--mint);font-weight:600}
+  h1{margin:0;font-size:clamp(1.45rem,7vw,2.25rem);line-height:1.15;overflow-wrap:anywhere}
+  h2{font-size:1.1rem;margin:0 0 8px}
+  p{margin:5px 0;color:var(--sub);overflow-wrap:anywhere}
+  section{padding:18px 0;border-bottom:1px solid var(--line)}
+  .state{color:var(--mint);font-weight:600}
+  .error{color:#ffb4a8}
+  .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+  .models{display:grid;grid-template-columns:minmax(0,1fr) auto}
+  .models select:first-child{grid-column:1 / -1}
+  .models select{min-width:0}
+  .models button{grid-column:2}
+  @media(max-width:340px){.models{grid-template-columns:1fr}.models button{grid-column:1}}
+  dl{margin:2px 0 0}
+  dl div{display:grid;grid-template-columns:minmax(100px,35%) 1fr;gap:12px;padding:9px 0}
+  dl div+div{border-top:1px solid var(--line)}
+  dt{font-weight:600}
+  dd{margin:0;color:var(--sub);overflow-wrap:anywhere}
+  progress{width:100%;height:8px;accent-color:var(--mint);margin:10px 0 0}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <header><h1 id="state">Connecting…</h1><button id="refresh">Refresh</button></header>
+  <p id="health" aria-live="polite"></p>
+  <p id="feedback" role="status" hidden></p>
+  <section>
+    <h2>Operating mode</h2>
+    <p id="lease"></p>
+    <div class="actions">
+      <button data-command="normal" disabled>Normal</button>
+      <button data-command="maintenance" disabled>Maintenance</button>
+      <button data-command="acquire" disabled>Start training</button>
+      <button data-command="release" disabled>End training</button>
+    </div>
+  </section>
+  <section>
+    <h2>AI availability</h2>
+    <p id="ai"></p>
+    <div class="actions">
+      <button data-command="ai-enable" disabled>Enable AI</button>
+      <button data-command="ai-disable" disabled>Disable AI</button>
+    </div>
+  </section>
+  <section>
+    <h2>Model residency</h2>
+    <p id="residency" aria-live="polite">Awaiting controller status.</p>
+    <p id="placement"></p>
+    <progress id="progress" max="100" aria-label="Model transition progress" hidden></progress>
+    <div class="actions models">
+      <select id="workload" aria-label="Model to load" disabled hidden>
+        <option value="coding">Coding · DavidAU 27B</option>
+        <option value="rp">Roleplay · Gemma 4 12B</option>
+      </select>
+      <select id="context" aria-label="27B context length" disabled hidden>
+        <option value="64k">64K context</option>
+        <option value="128k">128K context</option>
+      </select>
+      <select id="draft" aria-label="12B speculative decoding" disabled hidden>
+        <option value="0">Standard</option>
+        <option value="1">MTP · 1 token</option>
+        <option value="2">MTP · 2 tokens</option>
+        <option value="3">MTP · 3 tokens</option>
+        <option value="4">MTP · 4 tokens</option>
+      </select>
+      <button id="model-action" class="primary" disabled>Load 27B</button>
+    </div>
+    <p id="model-help" hidden></p>
+  </section>
+  <section>
+    <h2>Workloads and controller</h2>
+    <dl id="details"></dl>
+  </section>
+</main>
+<script>
+  'use strict';
+  const get = id => document.getElementById(id);
+  const commands = Object.fromEntries([...document.querySelectorAll('[data-command]')]
+    .map(button => [button.dataset.command, button]));
+  const control = get('model-action');
+  const context = get('context');
+  const workload = get('workload');
+  const draft = get('draft');
+  const feedback = get('feedback');
+  let modelCommand = null;
+  let hasContexts = false;
+  let sending = false;
+  let reading = false;
+
+  function disableControls() {
+    for (const button of [...Object.values(commands), control, context, workload, draft]) button.disabled = true;
+  }
+
+  function refreshChoice() {
+    const isRp = !workload.hidden && workload.value === 'rp';
+    const load = modelCommand === 'load';
+    const unload = modelCommand === 'unload';
+    const change = load && !control.disabled;
+    workload.disabled = !change || workload.hidden;
+    context.hidden = isRp || !hasContexts;
+    context.disabled = !change || context.hidden;
+    draft.hidden = !isRp;
+    draft.disabled = !change || !isRp;
+    control.textContent = (unload ? 'Unload ' : 'Load ') + (isRp ? '12B' : '27B');
+    const help = get('model-help');
+    help.hidden = !unload && !isRp;
+    help.textContent = unload ? 'Unload before switching models.' : '256K context · Q8 cache. PocketRisu availability is independent of model loading.';
+  }
+
+  function describe(state) {
+    const details = state.details;
+    const ai = details['AI availability'] ?? 'Unavailable';
+    const lease = details['Training lease'] ?? 'Unavailable';
+    const model = state.residency;
+    get('state').textContent = state.state;
+    get('state').className = state.ready ? 'state' : '';
+    get('health').textContent = details['Controller health'] ?? 'Controller unavailable';
+    get('lease').textContent = 'Training lease · ' + lease;
+    get('ai').textContent = ai;
+    if (state.command?.message && !sending) showFeedback(state.command);
+    const listing = document.createDocumentFragment();
+    for (const [key, value] of Object.entries(details)) {
+      const row = document.createElement('div');
+      const term = document.createElement('dt');
+      const definition = document.createElement('dd');
+      term.textContent = key;
+      definition.textContent = value;
+      row.append(term, definition);
+      listing.append(row);
+    }
+    get('details').replaceChildren(listing);
+
+    const updateClear = ['No transaction database', 'No pending intent'].includes(details['Ollama update']);
+    const idle = updateClear && !sending && !state.command?.pending;
+    const noLease = state.localLease === 'None' && lease === 'None recorded';
+    const canChangeMode = idle && state.ready && (details['Backend version'] !== 'R11' || ai === 'Enabled');
+    commands.normal.disabled = !(canChangeMode && state.mode === 'maintenance' && noLease);
+    commands.maintenance.disabled = !(canChangeMode && state.mode === 'normal' && noLease);
+    commands.acquire.disabled = !(canChangeMode && state.mode === 'maintenance' && noLease);
+    commands.release.disabled = !(canChangeMode && state.mode === 'training' &&
+      state.localLease === 'Local token' && lease === 'Held');
+    const normal = idle && noLease && state.mode === 'normal' && details['Transition'] === 'Committed normal';
+    const canChangeAi = normal && details['Backend version'] === 'R11' &&
+      (state.ready || (state.state === 'Not ready' && ['Disabling', 'Enabling'].includes(ai)));
+    commands['ai-enable'].disabled = !(canChangeAi && ['Disabled', 'Enabling'].includes(ai));
+    commands['ai-disable'].disabled = !(canChangeAi && ['Enabled', 'Disabling'].includes(ai));
+    modelCommand = ['load','unload'].includes(model?.action) ? model.action : null;
+    hasContexts = model?.context_selection === true;
+    workload.hidden = model?.rp_selection !== true;
+    const rp = ['rp','rp-intel'].includes(model?.profile) ||
+      (model?.profile !== 'large' && (model?.target === 'rp'));
+    if (workload.hidden) workload.value = 'coding';
+    else if (modelCommand !== 'load') {
+      workload.value = rp ? 'rp' : 'coding';
+      if (rp && Number.isInteger(model.draft) && model.draft >= 0 && model.draft <= 4) draft.value = String(model.draft);
+    }
+    if (modelCommand !== 'load' && [65536,131072].includes(model?.context)) {
+      context.value = model.context === 65536 ? '64k' : '128k';
+    }
+    const placement = {
+      normal:'RTX 3090 · 4B',intel:'Intel · 4B',compact:'RTX 3090 · 4B (4K)',
+      large:model?.compact_4b ? 'RTX 3090 · 27B + 4B (4K)' : 'RTX 3090 · 27B / Intel · 4B',
+      rp:'RTX 3090 · 12B + 4B','rp-intel':'RTX 3090 · 12B / Intel · 4B'
+    }[model?.profile];
+    get('placement').textContent = workload.hidden || !['loaded','unloaded'].includes(model?.state) ? '' :
+      [placement, model.pocketrisu ? 'PocketRisu running' : 'PocketRisu stopped'].filter(Boolean).join(' · ');
+    const contextLabel = model?.context ? model.context / 1024 + 'K context' : '';
+    get('residency').textContent = model
+      ? [model.state === 'unloaded' ? 'No secondary model loaded' : model.state, contextLabel, model.stage, model.blocker].filter(Boolean).join(' · ')
+      : 'Residency status unavailable';
+    const progress = get('progress');
+    progress.hidden = !['loading', 'unloading', 'recovering'].includes(model?.state);
+    if (typeof model?.progress === 'number') progress.value = model.progress;
+    else progress.removeAttribute('value');
+    control.disabled = !(normal && state.ready && ai === 'Enabled' && model?.can_change === true && modelCommand);
+    refreshChoice();
+  }
+
+  function showFeedback(result) {
+    feedback.textContent = result.message;
+    feedback.className = result.ok === false ? 'error' : '';
+    feedback.hidden = false;
+  }
+
+  async function poll() {
+    if (reading) return;
+    reading = true;
+    try {
+      const response = await fetch('/api/status', { cache: 'no-store' });
+      if (!response.ok) throw new Error();
+      describe(await response.json());
+    } catch {
+      disableControls();
+      get('state').textContent = 'AWAC unavailable';
+      get('state').className = 'error';
+      get('health').textContent = 'Check your connection and the PC, then refresh.';
+    } finally {
+      reading = false;
+    }
+  }
+
+  async function submit(action, label) {
+    if (sending || !confirm(label + '?')) return;
+    sending = true;
+    disableControls();
+    showFeedback({message: 'Submitting request…'});
+    try {
+      const response = await fetch('/api/command', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action})
+      });
+      if (!response.ok) throw new Error();
+      const result = await response.json();
+      if (!result?.message) throw new Error();
+      showFeedback(result);
+    } catch {
+      showFeedback({ok: false, message: action.startsWith('residency-load-rp')
+        ? '12B request unconfirmed. Check live status before retrying.'
+        : 'Request unconfirmed. Check AWAC before retrying.'});
+    } finally {
+      sending = false;
+      poll();
+    }
+  }
+
+  for (const [action, button] of Object.entries(commands)) {
+    button.addEventListener('click', () => submit(action, button.textContent));
+  }
+  workload.addEventListener('change', refreshChoice);
+  control.addEventListener('click', () => {
+    if (control.disabled || !modelCommand) return;
+    let action = 'residency-unload';
+    if (modelCommand === 'load') {
+      if (!workload.hidden && workload.value === 'rp') {
+        if (!['0','1','2','3','4'].includes(draft.value)) return;
+        action = 'residency-load-rp' + (draft.value === '0' ? '' : '-mtp' + draft.value);
+      } else {
+        action = !hasContexts ? 'residency-load' :
+          context.value === '64k' ? 'residency-load-64k' : 'residency-load-128k';
+      }
+    }
+    submit(action, control.textContent);
+  });
+  get('refresh').addEventListener('click', poll);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+  poll();
+  setInterval(() => { if (!document.hidden) poll(); }, 4000);
+</script>
+</body>
+</html>
