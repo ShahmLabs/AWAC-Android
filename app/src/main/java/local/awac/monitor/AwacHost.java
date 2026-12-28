@@ -19,7 +19,7 @@ import java.security.NoSuchAlgorithmException;
 import javax.net.ssl.HttpsURLConnection;
 
 final class AwacHost {
-    static final String ORIGIN = "https://pc.example.invalid:9443";
+    static final String ORIGIN = "https://" + BuildConfig.DASHBOARD_HOST + ":9443";
     private static final int MAX_UI_BYTES = 512 * 1024;
 
     static final class Rejected extends IOException {

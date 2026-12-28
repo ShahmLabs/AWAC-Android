@@ -45,3 +45,7 @@ cargo check --locked --manifest-path host/Cargo.toml
 ~~~
 
 The host shares observations between pollers for three seconds. Command state is added to each response separately.
+
+## Host configuration
+
+Set DASHBOARD_HOST in the build environment or in the ignored local.properties at the project root. Use just the DNS name, without a scheme, path or port. This controls both HTTPS requests and WebView navigation. The default pc.example.invalid is a placeholder.
