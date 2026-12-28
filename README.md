@@ -34,3 +34,14 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. It runs
 ## Public distribution
 
 Replace pc.example.invalid in both the Android client and the host configuration with your HTTPS endpoint before use. The distributed build uses a placeholder endpoint.
+
+## Develop without replacing the installed host
+
+The [Android client](app/src/main) connects to the [dashboard](host/dashboard.html) served by the [Rust host](host/src/main.rs). With SDK 35 and a Rust toolchain supporting edition 2024, run these checks from the repository root.
+
+~~~powershell
+.\gradlew.bat :app:assembleDebug
+cargo check --locked --manifest-path host/Cargo.toml
+~~~
+
+The host shares observations between pollers for three seconds. Command state is added to each response separately.
