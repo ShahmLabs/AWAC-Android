@@ -195,7 +195,8 @@
     const coding = model?.qwen4 ? '35B' : '27B';
     const placement = {
       normal:'RTX 3090 · 4B',intel:'Intel · 4B',compact:'RTX 3090 · 4B (4K)',
-      large:model?.compact_4b ? 'RTX 3090 · ' + coding + ' + 4B (4K)' : 'RTX 3090 · ' + coding + ' / Intel · 4B',
+      large:model?.compact_4b && model.context === 65536 ? 'RTX 3090 · ' + coding + ' + 4B (4K)' :
+        'RTX 3090 · ' + coding + ' / Intel · 4B' + (model?.compact_4b ? ' (4K)' : ''),
       rp:'RTX 3090 · 12B + 4B','rp-intel':'RTX 3090 · 12B / Intel · 4B'
     }[model?.profile];
     get('placement').textContent = ['loaded', 'unloaded'].includes(model?.state) ? placement || '' : '';
