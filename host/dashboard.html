@@ -35,34 +35,25 @@
   dt{font-weight:600}
   dd{margin:0;color:var(--sub);overflow-wrap:anywhere}
   progress{width:100%;height:8px;accent-color:var(--mint);margin:10px 0 0}
+  .identity{display:flex;align-items:center;justify-content:space-between;margin-top:14px;gap:12px;flex-wrap:wrap}
+  #ai{font-size:.92rem;color:var(--sub)}
+  #placement{color:var(--mint);font-weight:600}
+  details{border-bottom:1px solid var(--line);padding-bottom:8px}
+  summary{cursor:pointer;padding:14px 0 8px;font-weight:600}
+  .actions button{flex:1 1 130px}
+  .models button{min-width:110px}
+  @media(max-width:390px){.models{grid-template-columns:1fr}.models button{grid-column:1}main{padding-inline:14px}}
   [hidden]{display:none!important}
 </style>
 </head>
 <body>
 <main>
-  <header><h1 id="state">Connecting…</h1><button id="refresh">Refresh</button></header>
+  <header><h1>Models</h1><button id="refresh">Refresh</button></header>
+  <div class="identity"><strong id="state">Connecting…</strong><span id="ai"></span></div>
   <p id="health" aria-live="polite"></p>
   <p id="feedback" role="status" hidden></p>
-  <section>
-    <h2>Operating mode</h2>
-    <p id="lease"></p>
-    <div class="actions">
-      <button data-command="normal" disabled>Normal</button>
-      <button data-command="maintenance" disabled>Maintenance</button>
-      <button data-command="acquire" disabled>Start training</button>
-      <button data-command="release" disabled>End training</button>
-    </div>
-  </section>
-  <section>
-    <h2>AI availability</h2>
-    <p id="ai"></p>
-    <div class="actions">
-      <button data-command="ai-enable" disabled>Enable AI</button>
-      <button data-command="ai-disable" disabled>Disable AI</button>
-    </div>
-  </section>
-  <section>
-    <h2>Model residency</h2>
+  <section aria-labelledby="model-title">
+    <h2 id="model-title">Model selection</h2>
     <p id="residency" aria-live="polite">Awaiting controller status.</p>
     <p id="placement"></p>
     <progress id="progress" max="100" aria-label="Model transition progress" hidden></progress>
@@ -87,9 +78,27 @@
     <p id="model-help" hidden></p>
   </section>
   <section>
-    <h2>Workloads and controller</h2>
-    <dl id="details"></dl>
+    <h2>Inference</h2>
+    <div class="actions">
+      <button data-command="ai-enable" disabled>Enable AI</button>
+      <button data-command="ai-disable" disabled>Disable AI</button>
+    </div>
   </section>
+  <details>
+    <summary>Training access</summary>
+    <p id="lease"></p>
+    <p>Pause inference before starting training. End training before restoring inference.</p>
+    <div class="actions">
+      <button data-command="maintenance" disabled>Pause inference</button>
+      <button data-command="acquire" disabled>Start training</button>
+      <button data-command="release" disabled>End training</button>
+      <button data-command="normal" disabled>Restore inference</button>
+    </div>
+  </details>
+  <details>
+    <summary>Model engine</summary>
+    <dl id="details"></dl>
+  </details>
 </main>
 <script>
   'use strict';
@@ -120,10 +129,10 @@
     context.disabled = !change || context.hidden;
     draft.hidden = !isRp;
     draft.disabled = !change || !isRp;
-    control.textContent = (unload ? 'Unload ' : 'Load ') + (isRp ? '12B' : '27B');
+    control.textContent = unload ? 'Unload model' : isRp ? 'Load 12B' : 'Load 27B';
     const help = get('model-help');
     help.hidden = !unload && !isRp;
-    help.textContent = unload ? 'Unload before switching models.' : '256K context · Q8 cache. PocketRisu availability is independent of model loading.';
+    help.textContent = unload ? 'Unload before switching models.' : '256K context · Q8 cache';
   }
 
   function describe(state) {
@@ -133,12 +142,13 @@
     const model = state.residency;
     get('state').textContent = state.state;
     get('state').className = state.ready ? 'state' : '';
-    get('health').textContent = details['Controller health'] ?? 'Controller unavailable';
+    get('health').textContent = state.ready ? '' : details['Controller health'] ?? 'Controller unavailable';
     get('lease').textContent = 'Training lease · ' + lease;
-    get('ai').textContent = ai;
+    get('ai').textContent = 'Inference · ' + ai;
     if (state.command?.message && !sending) showFeedback(state.command);
     const listing = document.createDocumentFragment();
-    for (const [key, value] of Object.entries(details)) {
+    for (const key of ['Ollama', 'Ollama update', 'Backend version']) {
+      const value = details[key] ?? 'Unavailable';
       const row = document.createElement('div');
       const term = document.createElement('dt');
       const definition = document.createElement('dd');
@@ -178,11 +188,10 @@
     }
     const placement = {
       normal:'RTX 3090 · 4B',intel:'Intel · 4B',compact:'RTX 3090 · 4B (4K)',
-      large:model?.compact_4b ? 'RTX 3090 · 27B + 4B (4K)' : 'RTX 3090 · 27B / Intel · 4B',
+      large:model?.compact_4b ? 'RTX 3090 · Coding + 4B (4K)' : 'RTX 3090 · Coding / Intel · 4B',
       rp:'RTX 3090 · 12B + 4B','rp-intel':'RTX 3090 · 12B / Intel · 4B'
     }[model?.profile];
-    get('placement').textContent = workload.hidden || !['loaded','unloaded'].includes(model?.state) ? '' :
-      [placement, model.pocketrisu ? 'PocketRisu running' : 'PocketRisu stopped'].filter(Boolean).join(' · ');
+    get('placement').textContent = ['loaded', 'unloaded'].includes(model?.state) ? placement || '' : '';
     const contextLabel = model?.context ? model.context / 1024 + 'K context' : '';
     get('residency').textContent = model
       ? [model.state === 'unloaded' ? 'No secondary model loaded' : model.state, contextLabel, model.stage, model.blocker].filter(Boolean).join(' · ')
@@ -213,6 +222,9 @@
       get('state').textContent = 'AWAC unavailable';
       get('state').className = 'error';
       get('health').textContent = 'Check your connection and the PC, then refresh.';
+      for (const id of ['placement','lease','details','ai']) get(id).replaceChildren();
+      get('progress').hidden = true;
+      get('residency').textContent = 'Model status unavailable';
     } finally {
       reading = false;
     }
