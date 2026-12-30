@@ -20,6 +20,7 @@ use wait_timeout::ChildExt;
 type Failure = Box<dyn Error + Send + Sync>;
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const PYTHON: &str = r"C:\Program Files\HomeLab\AWAC\Runtime\Scripts\pythonw.exe";
+const BRIDGE: &str = r"C:\Program Files\HomeLab\AWAC\Desktop\Client\bridge.py";
 const TAILSCALE: &str = r"C:\Program Files\Tailscale\tailscale.exe";
 const ACTIONS: &[&str] = &[
     "normal",
@@ -31,6 +32,8 @@ const ACTIONS: &[&str] = &[
     "residency-load",
     "residency-load-64k",
     "residency-load-128k",
+    "residency-load-qwen4",
+    "residency-load-qwen4-64k",
     "residency-unload",
     "residency-load-rp",
     "residency-load-rp-mtp1",
@@ -115,8 +118,7 @@ impl Host {
     }
 
     fn bridge(&self, args: &[&str], seconds: u64) -> Result<Value, Failure> {
-        let bridge = self.directory.join("bridge.py");
-        let mut command = vec!["-I", "-B", bridge.to_str().ok_or("Invalid bridge path")?];
+        let mut command = vec!["-I", "-B", BRIDGE];
         command.extend_from_slice(args);
         let result = hidden_json(PYTHON, &command, Duration::from_secs(seconds))?;
         if !result.is_object() {
@@ -155,7 +157,11 @@ impl Host {
         drop(state);
         let host = Arc::clone(self);
         thread::spawn(move || {
-            let seconds = if action.starts_with("ai-") { 615 } else { 105 };
+            let seconds = match action.as_str() {
+                "ai-enable" | "ai-disable" => 615,
+                "normal" | "maintenance" | "acquire" | "release" => 375,
+                _ => 105,
+            };
             let result = host.bridge(&["command", &action], seconds).unwrap_or_else(|_| {
                 json!({"ok": false, "message": "Request unconfirmed. Check the controller before retrying."})
             });
@@ -180,8 +186,12 @@ impl Host {
                 || residency["target"] == "rp"
             {
                 "12B"
-            } else {
+            } else if residency["qwen4"] == true {
+                "35B"
+            } else if residency["profile"] == "large" || residency["target"] == "large" {
                 "27B"
+            } else {
+                "Secondary model"
             };
             let summary = format!("Controller {state} · AI {ai} · {label} {model}");
             let id = digest(summary.as_bytes());

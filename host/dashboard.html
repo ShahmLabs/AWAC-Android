@@ -60,9 +60,10 @@
     <div class="actions models">
       <select id="workload" aria-label="Model to load" disabled hidden>
         <option value="coding">Coding · DavidAU 27B</option>
+        <option value="qwen4" hidden disabled>Coding · Qwen4 Heretic 35B</option>
         <option value="rp">Roleplay · Gemma 4 12B</option>
       </select>
-      <select id="context" aria-label="27B context length" disabled hidden>
+      <select id="context" aria-label="Coding context length" disabled hidden>
         <option value="64k">64K context</option>
         <option value="128k">128K context</option>
       </select>
@@ -108,6 +109,8 @@
   const control = get('model-action');
   const context = get('context');
   const workload = get('workload');
+  const qwen = workload.querySelector('[value=qwen4]');
+  const roleplay = workload.querySelector('[value=rp]');
   const draft = get('draft');
   const feedback = get('feedback');
   let modelCommand = null;
@@ -125,11 +128,11 @@
     const unload = modelCommand === 'unload';
     const change = load && !control.disabled;
     workload.disabled = !change || workload.hidden;
-    context.hidden = isRp || !hasContexts;
+    context.hidden = isRp || (!hasContexts && workload.value !== 'qwen4');
     context.disabled = !change || context.hidden;
     draft.hidden = !isRp;
     draft.disabled = !change || !isRp;
-    control.textContent = unload ? 'Unload model' : isRp ? 'Load 12B' : 'Load 27B';
+    control.textContent = unload ? 'Unload model' : isRp ? 'Load 12B' : workload.value === 'qwen4' ? 'Load 35B' : 'Load 27B';
     const help = get('model-help');
     help.hidden = !unload && !isRp;
     help.textContent = unload ? 'Unload before switching models.' : '256K context · Q8 cache';
@@ -175,20 +178,24 @@
     commands['ai-disable'].disabled = !(canChangeAi && ['Enabled', 'Disabling'].includes(ai));
     modelCommand = ['load','unload'].includes(model?.action) ? model.action : null;
     hasContexts = model?.context_selection === true;
-    workload.hidden = model?.rp_selection !== true;
+    qwen.hidden = qwen.disabled = model?.qwen4_available !== true;
+    roleplay.hidden = roleplay.disabled = model?.rp_selection !== true;
+    workload.hidden = roleplay.hidden && qwen.hidden;
     const rp = ['rp','rp-intel'].includes(model?.profile) ||
       (model?.profile !== 'large' && (model?.target === 'rp'));
-    if (workload.hidden) workload.value = 'coding';
-    else if (modelCommand !== 'load') {
-      workload.value = rp ? 'rp' : 'coding';
+    if (modelCommand === 'load' && workload.selectedOptions[0]?.disabled) {
+      workload.value = 'coding';
+    } else if (modelCommand !== 'load') {
+      workload.value = rp && !roleplay.hidden ? 'rp' : model?.qwen4 && !qwen.hidden ? 'qwen4' : 'coding';
       if (rp && Number.isInteger(model.draft) && model.draft >= 0 && model.draft <= 4) draft.value = String(model.draft);
     }
     if (modelCommand !== 'load' && [65536,131072].includes(model?.context)) {
       context.value = model.context === 65536 ? '64k' : '128k';
     }
+    const coding = model?.qwen4 ? '35B' : '27B';
     const placement = {
       normal:'RTX 3090 · 4B',intel:'Intel · 4B',compact:'RTX 3090 · 4B (4K)',
-      large:model?.compact_4b ? 'RTX 3090 · Coding + 4B (4K)' : 'RTX 3090 · Coding / Intel · 4B',
+      large:model?.compact_4b ? 'RTX 3090 · ' + coding + ' + 4B (4K)' : 'RTX 3090 · ' + coding + ' / Intel · 4B',
       rp:'RTX 3090 · 12B + 4B','rp-intel':'RTX 3090 · 12B / Intel · 4B'
     }[model?.profile];
     get('placement').textContent = ['loaded', 'unloaded'].includes(model?.state) ? placement || '' : '';
@@ -200,7 +207,9 @@
     progress.hidden = !['loading', 'unloading', 'recovering'].includes(model?.state);
     if (typeof model?.progress === 'number') progress.value = model.progress;
     else progress.removeAttribute('value');
-    control.disabled = !(normal && state.ready && ai === 'Enabled' && model?.can_change === true && modelCommand);
+    const protectedGame = modelCommand === 'load' && model?.game_name && !model.game_override;
+    if (protectedGame) get('residency').textContent = 'Game Mode is reserving GPU memory for ' + model.game_name;
+    control.disabled = !!protectedGame || !(normal && state.ready && ai === 'Enabled' && model?.can_change === true && modelCommand);
     refreshChoice();
   }
 
@@ -264,6 +273,9 @@
       if (!workload.hidden && workload.value === 'rp') {
         if (!['0','1','2','3','4'].includes(draft.value)) return;
         action = 'residency-load-rp' + (draft.value === '0' ? '' : '-mtp' + draft.value);
+      } else if (workload.value === 'qwen4') {
+        if (qwen.disabled) return;
+        action = context.value === '64k' ? 'residency-load-qwen4-64k' : 'residency-load-qwen4';
       } else {
         action = !hasContexts ? 'residency-load' :
           context.value === '64k' ? 'residency-load-64k' : 'residency-load-128k';

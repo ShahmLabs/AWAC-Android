@@ -2,7 +2,7 @@
 .SYNOPSIS
 Upgrade the AWAC mobile web host.
 .DESCRIPTION
-Deploy the release, dashboard and pinned desktop bridge, then check the loopback listener.
+Verify the shared desktop bridge, deploy the host and dashboard, then check the listener.
 .PARAMETER VerifyRestart
 Stop the new host and verify watchdog recovery. Off by default.
 .EXAMPLE
@@ -13,7 +13,7 @@ Component: AWAC Mobile
 Maintainer: HomeLab
 Execution: Manual
 Trigger: Administrator deployment
-Dependencies: Windows ScheduledTasks, running AWAC desktop, built Rust host and AWAC Runtime
+Dependencies: Windows ScheduledTasks, installed AWAC desktop, built Rust host and AWAC Runtime
 Permissions: Elevated AWAC Windows account
 Inputs: Release executable, dashboard, desktop bridge and existing mobile key
 Outputs: Installed mobile host and \HomeLab\Applications\AWAC\StartMobileHost
@@ -40,11 +40,9 @@ $resultPath = Join-Path $env:ProgramData 'HomeLab\AWAC\Logs\MobileInstall.json'
 New-Item -ItemType Directory -Force -Path (Split-Path $resultPath) | Out-Null
 $build = Join-Path $PSScriptRoot 'target\release\awac-mobile-host.exe'
 $key = Join-Path $env:LOCALAPPDATA 'AWAC\Mobile\access-key.txt'
-$desktop = Get-Process AWAC -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path
-if (!$desktop) { throw 'Start the installed AWAC desktop app before installing the mobile host.' }
-$bridge = Join-Path (Split-Path $desktop -Parent) 'Client'
+$bridge = Join-Path $env:ProgramFiles 'HomeLab\AWAC\Desktop\Client'
 $pins = @{
-    'bridge.py'   = 'C19B4DD1C04EC95A4AF078E9C2F45B4583055F480F347954022A0772076D55E7'
+    'bridge.py'   = 'E9B6301A3A1A14122A54ED0EFDE994F4E0A8FC8E9CFD12F44850532A56FF3844'
     'win_pipe.py' = '1A25C832A67CDE85A3BDB695281FB437BEFFA108569C9FEC7978F18DE94630E7'
 }
 foreach ($file in $pins.Keys) {
@@ -89,12 +87,6 @@ try {
 
     Copy-Item -LiteralPath $build -Destination $executable -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'dashboard.html') -Destination $installDir -Force
-    foreach ($file in $pins.Keys) {
-        Copy-Item -LiteralPath (Join-Path $bridge $file) -Destination $installDir -Force
-        if ((Get-FileHash -LiteralPath (Join-Path $installDir $file)).Hash -ne $pins[$file]) {
-            throw "Installed $file does not match the reviewed bridge version."
-        }
-    }
 
     $action = New-ScheduledTaskAction -Execute $executable -WorkingDirectory $installDir
     $logon = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
