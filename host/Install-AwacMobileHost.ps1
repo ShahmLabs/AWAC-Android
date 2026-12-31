@@ -4,7 +4,7 @@ Upgrade the AWAC mobile web host.
 .DESCRIPTION
 Verify the shared desktop bridge, deploy the host and dashboard, then check the listener.
 .PARAMETER VerifyRestart
-Stop the new host and verify watchdog recovery. Off by default.
+Stop the new host and verify failure recovery. Off by default.
 .EXAMPLE
 .\Install-AwacMobileHost.ps1 -VerifyRestart
 .NOTES
@@ -90,10 +90,9 @@ try {
 
     $action = New-ScheduledTaskAction -Execute $executable -WorkingDirectory $installDir
     $logon = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
-    $watchdog = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
     $taskUser = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Highest
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-    Register-ScheduledTask -TaskPath $taskPath -TaskName $taskName -Description 'AWAC Mobile | Serve dashboard on loopback port 28895 | Elevated interactive user | Sign-in and minute recovery | Requires AWAC Runtime and desktop bridge | Task Scheduler history | Restart on failure' -Action $action -Trigger @($logon, $watchdog) -Principal $taskUser -Settings $settings -Force | Out-Null
+    Register-ScheduledTask -TaskPath $taskPath -TaskName $taskName -Description 'AWAC Mobile | Serve dashboard on loopback port 28895 | Elevated interactive user | Sign-in and HLV recovery | Requires AWAC Runtime and desktop bridge | Task Scheduler history | Restart on failure' -Action $action -Trigger $logon -Principal $taskUser -Settings $settings -Force | Out-Null
     Start-ScheduledTask -TaskPath $taskPath -TaskName $taskName
     $process = Wait-AwacHost 18
     $originalId = $process.Id
